@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 # encoding: utf-8
 
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
 from django.db.models import Count
 from django.core.exceptions import FieldDoesNotExist
 from rest_framework.exceptions import ParseError
@@ -29,6 +31,38 @@ class Validators(object):
         return None
 
 
+# Optional per serving values and the largest number each column accepts.
+NUTRITION_FIELDS = {
+    'calories': Decimal('100000'),
+    'carbs': Decimal('99999.9'),
+    'fiber': Decimal('99999.9'),
+}
+
+
+def parse_nutrition(key, value):
+    """
+    Convert a submitted nutrition value into what the model stores.
+    Blank means unknown (None). Raises ValueError with a message for the user.
+    """
+    if value is None or str(value).strip() == '':
+        return None
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation:
+        raise ValueError("This item must be a number.")
+    if not number.is_finite():
+        raise ValueError("This item must be a number.")
+    if number < 0:
+        raise ValueError("This item cannot be negative.")
+    if number > NUTRITION_FIELDS[key]:
+        raise ValueError("This number is too large.")
+    if key == 'calories':
+        if number != number.to_integral_value():
+            raise ValueError("This item must be a whole number.")
+        return int(number)
+    return number.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
+
+
 class SaveRecipe(Validators):
     def __init__(self, data, author, partial=False):
         super(SaveRecipe, self).__init__(partial=partial)
@@ -42,6 +76,7 @@ class SaveRecipe(Validators):
 
         # Check the data from any errors
         self._validate()
+        self._validate_nutrition()
 
         # Remove the complex data objects from processing
         self.tags = self.data.pop('tags', None)
@@ -177,8 +212,31 @@ class SaveRecipe(Validators):
         if len(errors) > 0:
             raise ParseError(errors)
 
+    def _validate_nutrition(self):
+        errors = {}
+        for key in NUTRITION_FIELDS:
+            if key in self.data:
+                try:
+                    self.data[key] = parse_nutrition(key, self.data[key])
+                except ValueError as e:
+                    errors[key] = [str(e)]
+
+        if errors:
+            raise ParseError(errors)
+
+    def _validate_net_carbs(self, instance=None):
+        """ A partial update may send only one of carbs and fiber, so check against the saved one """
+        if 'carbs' not in self.data and 'fiber' not in self.data:
+            return
+        carbs, fiber = (
+            self.data.get(key, getattr(instance, key, None)) for key in ('carbs', 'fiber')
+        )
+        if carbs is not None and fiber is not None and fiber > carbs:
+            raise ParseError({'fiber': ["Fiber cannot be more than carbs."]})
+
     def update(self, instance):
         """ Update and return a new `Recipe` instance, given the validated data """
+        self._validate_net_carbs(instance)
         self._save_course()
         self._save_cuisine()
         for attr, value in self.data.items():
@@ -194,6 +252,7 @@ class SaveRecipe(Validators):
 
     def create(self):
         """ Create and return a new `Recipe` instance, given the validated data """
+        self._validate_net_carbs()
         self._save_course()
         self._save_cuisine()
         recipe = Recipe.objects.create(

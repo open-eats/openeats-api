@@ -103,6 +103,12 @@ class RecipeSerializer(FieldLimiter, serializers.ModelSerializer):
     username = serializers.ReadOnlyField(source='author.username')
     course = CourseSerializer()
     cuisine = CuisineSerializer()
+    # Send grams as JSON numbers, not strings.
+    carbs = serializers.DecimalField(max_digits=6, decimal_places=1, coerce_to_string=False, required=False,
+                                     allow_null=True)
+    fiber = serializers.DecimalField(max_digits=6, decimal_places=1, coerce_to_string=False, required=False,
+                                     allow_null=True)
+    net_carbs = serializers.ReadOnlyField()
 
     def get_subrecipes(self, obj):
         try:
