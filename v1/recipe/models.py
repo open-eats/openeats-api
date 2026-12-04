@@ -1,7 +1,11 @@
 #!/usr/bin/env python
 # encoding: utf-8
 
+from decimal import Decimal
+
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.translation import ugettext_lazy as _
 from django_extensions.db.fields import AutoSlugField
@@ -33,6 +37,10 @@ class Recipe(models.Model):
     :servings: = How many people the recipe with serve
     :pub_date: = When the recipe was created
     :update_date: = When the recipe was updated
+    :calories: = Calories per serving (optional)
+    :carbs: = Total carbohydrates per serving, in grams (optional)
+    :fiber: = Fiber per serving, in grams (optional)
+    :net_carbs: = Carbs minus fiber. Calculated, never stored.
     """
     title = models.CharField(_("Recipe Title"), max_length=250)
     slug = AutoSlugField(_('slug'), populate_from='title', unique=True)
@@ -55,12 +63,28 @@ class Recipe(models.Model):
     pub_date = models.DateTimeField(auto_now_add=True)
     update_date = models.DateTimeField(auto_now=True)
     public = models.BooleanField(default=True)
+    calories = models.PositiveIntegerField(_('calories'), help_text="per serving", blank=True, null=True)
+    carbs = models.DecimalField(_('carbs'), help_text="grams per serving", max_digits=6, decimal_places=1,
+                                blank=True, null=True, validators=[MinValueValidator(Decimal('0'))])
+    fiber = models.DecimalField(_('fiber'), help_text="grams per serving", max_digits=6, decimal_places=1,
+                                blank=True, null=True, validators=[MinValueValidator(Decimal('0'))])
 
     class Meta:
         ordering = ['-pub_date', 'title']
 
     def __str__(self):
         return '%s' % self.title
+
+    @property
+    def net_carbs(self):
+        """ Carbs minus fiber, or None unless both are known """
+        if self.carbs is None or self.fiber is None:
+            return None
+        return self.carbs - self.fiber
+
+    def clean(self):
+        if self.net_carbs is not None and self.net_carbs < 0:
+            raise ValidationError({'fiber': _("Fiber cannot be more than carbs.")})
 
 
 class SubRecipe(models.Model):
